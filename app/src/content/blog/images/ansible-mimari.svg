@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="290" viewBox="0 0 760 290" role="img">
+  <title>Ansible lab mimarisi</title>
+  <style>
+    text { font: 17px Arial, sans-serif; text-anchor: middle; fill: #334e60 }
+    .head { font-weight: bold; font-size: 20px; fill: #142f43 }
+    .code { font: bold 17px Consolas, monospace; fill: #09675f }
+    .tag { font-weight: bold; font-size: 15px; letter-spacing: 1px; fill: #466375 }
+  </style>
+  <defs>
+    <marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0L8 4 0 8Z" fill="#16746f"/>
+    </marker>
+  </defs>
+  <rect width="760" height="290" rx="14" fill="#f3f7f9"/>
+  <text x="148" y="36" class="tag">CONTROL NODE</text>
+  <text x="608" y="36" class="tag">MANAGED NODES · AWS</text>
+  <rect x="24" y="56" width="248" height="210" rx="10" fill="white" stroke="#bfd1d6"/>
+  <rect x="43" y="76" width="210" height="41" rx="10" fill="white" stroke="#bfd1d6"/>
+  <rect x="43" y="127" width="210" height="41" rx="10" fill="white" stroke="#bfd1d6"/>
+  <text x="148" y="103" class="code">Inventory</text>
+  <text x="148" y="154" class="code">Playbook</text>
+  <rect x="43" y="188" width="210" height="58" rx="10" fill="#dcf4ee" stroke="#bfd1d6"/>
+  <text x="159" y="224" class="head">Ansible</text>
+  <path d="M82 207l10 10-10 10m14 0h12" stroke="#09675f" stroke-width="3" fill="none"/>
+  <path d="M272 217H338V103H481" stroke="#16746f" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+  <text x="411" y="92" class="code">SSH</text>
+  <rect x="485" y="56" width="251" height="94" rx="10" fill="white" stroke="#bfd1d6"/>
+  <text x="631" y="93" class="head">web</text>
+  <text x="631" y="122" class="">nginx</text>
+  <g transform="translate(508 83)" stroke="#16746f" fill="#dcf4ee" stroke-width="2"><rect width="40" height="17" rx="4"/><rect y="23" width="40" height="17" rx="4"/><path d="M7 9h6M7 32h6"/></g>
+  <path d="M272 217H338V219H481" stroke="#16746f" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+  <text x="411" y="208" class="code">SSH</text>
+  <rect x="485" y="172" width="251" height="94" rx="10" fill="white" stroke="#bfd1d6"/>
+  <text x="631" y="209" class="head">db</text>
+  <text x="631" y="238" class="">PostgreSQL</text>
+  <g transform="translate(508 199)" stroke="#16746f" fill="#dcf4ee" stroke-width="2"><rect width="40" height="17" rx="4"/><rect y="23" width="40" height="17" rx="4"/><path d="M7 9h6M7 32h6"/></g>
+</svg>
