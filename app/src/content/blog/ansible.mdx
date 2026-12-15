@@ -293,7 +293,7 @@ ansible-galaxy collection install -r requirements.yml
 
 ## Template: neden ihtiyaç duyarız?
 
-Gerçek bir sistemde config dosyaları çoğu zaman nereedeyse aynıdır. Ancak içerisinde farklılık gösteren değerler vardır. Nginx'in config dosyası on web sunucusunda da aynı iskelettedir; değişen sadece sunucu adı, IP'si ya da arkasındaki uygulama sunucularının listesidir. Bu durumda iki kötü seçeneğimiz var:
+Gerçek bir sistemde config dosyaları çoğu zaman neredeyse aynıdır. Ancak içerisinde farklılık gösteren değerler vardır. Nginx'in config dosyası on web sunucusunda da aynı iskelettedir; değişen sadece sunucu adı, IP'si ya da arkasındaki uygulama sunucularının listesidir. Bu durumda iki kötü seçeneğimiz var:
 
 1. **Her sunucu için ayrı dosya tutmak.** On sunucu, on dosya demek. Bir güvenlik header'ı eklemek istediğimizde on dosyayı tek tek değiştirmek zorunda kalırız.
 2. **Sunucuya bağlanıp dosyayı elle düzenlemek.** Zamanla her sunucunun config'i birbirinden farklılaşma durumu ortaya çıkabilir.
@@ -409,7 +409,7 @@ Peki değişiklik görünmesin diye neden uğraşıyoruz? Amacımız değişikli
 
 ## validate: bozuk dosyayı hiç yazmamak
 
-Bazı config dosyaları ve ayarlarında hatalar büüyk problemler oluşturaiblir. Mesela SSH config'inde bir hata yaparsak ve SSH reload edilirse sunucuya bir daha bağlanamayabiliriz; Ansible da SSH ile bağlandığı için onu da kaybederiz. Bu noktada ise `validate` parametresi devreye giriyor. Dosyayı yerine koymadan önce geçici bir kopya üzerinde test eder. `%s` o geçici dosyanın yoludur. Test başarısız olursa dosya yazılmaz, task hata verir ve sunucudaki çalışan config'e dokunulmaz:
+Bazı config dosyaları ve ayarlarında hatalar büyük problemler oluşturabilir. Mesela SSH config'inde bir hata yaparsak ve SSH reload edilirse sunucuya bir daha bağlanamayabiliriz; Ansible da SSH ile bağlandığı için onu da kaybederiz. Bu noktada ise `validate` parametresi devreye giriyor. Dosyayı yerine koymadan önce geçici bir kopya üzerinde test eder. `%s` o geçici dosyanın yoludur. Test başarısız olursa dosya yazılmaz, task hata verir ve sunucudaki çalışan config'e dokunulmaz:
 
 ```yaml
 - name: Deploy SSH hardening drop-in
