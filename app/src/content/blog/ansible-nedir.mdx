@@ -1,0 +1,584 @@
+---
+title: "Ansible Nedir & Neden Var?"
+date: 2026-12-15
+tags: [devops, ansible, iac]
+lang: tr
+summary: "Ansible'ın sunucuları kod ile nasıl yönettiğini; inventory, playbook, role, handler ve değişken önceliğiyle, AWS üzerindeki küçük bir web + db lab'ı üzerinden anlatıyorum."
+draft: false
+---
+
+Bir uygulama geliştirdik ve canlıya almak için bir sunucu ayağa kaldırdık. Ardından deploy için gerekli paketleri kurduk, kullanıcıları oluşturduk, portları ve firewall kurallarını ayarladık, servisleri başlattık. Bunların hepsini elle, tek bir sunucuda yaptık.
+
+Günler sonra o sunucu kapanabilir ya da artan kullanıcı sayısı yüzünden horizontal scaling kararı alıp yeni sunucular ekleyebiliriz. O zaman eski sunucuda tam olarak neleri yaptığımızı hatırlamak ve yeni sunucuları aynı hale getirmek elle yapılınca hem zor hem hataya açık olur.
+
+Çözüm **IaC (Infrastructure as Code)** yaklaşımıdır: sunucuyu elle kurup ayarlamak yerine, sunucunun olması gereken durumu kod olarak tanımlarız. Bir araç bu kodu okuyarak sunucuları o duruma getirir.
+
+**Ansible**, IaC'yi uygulayan araçlardan biridir. Sunucu listesini (inventory) ve sunucuların nasıl olması gerektiğini (playbook) YAML dosyalarıyla tarif ederiz. Ansible SSH ile sunuculara bağlanır ve onları bu tarife uygun hale getirir. Sunuculara ek bir yazılım (agent) kurmasına gerek yoktur, buna **agentless** denir.
+
+Burada önemli olan fikir şudur: Ansible'a "nginx'i kur" diye bir komut vermeyiz, "nginx kurulu olsun" diye bir durum tarif ederiz. Ansible sunucuya bakar. Nginx zaten kuruluysa dokunmaz. Bu yüzden playbook'u kaç kere çalıştırırsak çalıştıralım sonuç aynı kalır. Buna **idempotency** denir. İkinci çalıştırmada çıktıda `changed=0` görürüz, yani hiçbir şey değişmemiştir.
+
+## Bu yazıdaki örnekler: lab
+
+Yazıdaki bütün kod parçaları, AWS üzerinde kurduğum küçük bir lab'dan geliyor: bir **web** sunucusu (nginx) ve bir **db** sunucusu (PostgreSQL). Ansible ikisini de sıfırdan kurup yapılandırıyor. Kodun tamamına buradan ulaşabilirsin: [github.com/mehmettguzell/Devops-Practice/ansible/ansible-webstack](https://github.com/mehmettguzell/Devops-Practice/tree/main/ansible/ansible-webstack)
+
+# Ansible bunu nasıl yapar: Control node vs Managed node
+
+- **Control node:** Ansible'ın kurulu olduğu ve playbook'u çalıştırdığımız makinedir.
+- **Managed node:** Ansible'ın yönettiği sunuculardır.
+
+Control node, managed node'lara SSH ile bağlanıp playbook'taki adımları uygular.
+
+- **Inventory:** Managed node'ların listesidir. Sunucular gruplara ayrılarak yönetilebilir (`web`, `db`, ...).
+- **Playbook:** Sunucuların olması gereken durumunu tarif eden YAML dosyasıdır. Ansible, içindeki adımları (task) sunucularda uygular. Örnek bir task:
+
+```yaml
+- name: Install Nginx
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+```
+
+`state: present` "kurulu olsun" demektir. Nginx zaten kuruluysa Ansible hiçbir şey yapmaz.
+
+## Ansible mimari grafiği
+
+![Control node, inventory ve playbook’u kullanarak web ve db sunucularına SSH ile bağlanır. Web sunucusunda nginx, db sunucusunda PostgreSQL çalışır.](images/ansible-mimari.svg)
+
+# Inventory vs Dinamik Inventory
+
+## Statik inventory
+
+Sunucuları elle bir YAML dosyasına yazarız:
+
+```yaml
+all:
+  children:
+    web:
+      hosts:
+        aws1:
+          ansible_host: web1
+    db:
+      hosts:
+        aws2:
+          ansible_host: db1
+```
+
+Sunucu sayısı azsa ve adresleri sabitse bu yeterlidir. Ama bulutta sunucular sürekli açılıp kapanır, IP'leri değişir(Statik ip yoksa). Her değişiklikte dosyayı elle güncellemek mantıklı bir seçenek olmayabilir ve inventory gerçeği yansıtmaz hale gelir.
+
+## Gruplar ve neden gruplarız
+
+Her sunucu aynı işi yapmaz: web sunucusuna nginx, veritabanı sunucusuna PostgreSQL kurmak isteriz. Sunucuları rollerine göre gruplara ayırırsak (`web`, `db`) playbook'ta "bu adımlar hangi sunuculara uygulansın?" sorusunu grup adıyla cevaplarız, tek tek IP veya isim yazmayız:
+
+```yaml
+- name: Prepare all servers
+  hosts: all
+  roles:
+    - common
+
+- name: Configure web servers
+  hosts: web
+  roles:
+    - nginx
+
+- name: Configure database servers
+  hosts: db
+  roles:
+    - postgresql
+```
+
+Her bloğa **play** denir ve `hosts:` satırı o play'in hangi gruba yönlendirileceğini belirler. Böylece ortak işler (kullanıcı, SSH ayarı) herkese, nginx sadece `web` grubuna, PostgreSQL sadece `db` grubuna uygulanır. Yeni bir web sunucusu `web` grubuna girdiği anda nginx adımı onu da kapsar. `all` Ansible'ın tanıdığı her sunucuyu kapsar.
+
+Gruplar sadece hedef seçmek için değil, **değişkenleri** gruba göre ayırmak için de kullanılır. Örneğin firewall'da açık portlar gruba göre değişir:
+
+```yaml
+# inventory/group_vars/web.yml
+ufw_allowed_ports:
+  - 22
+  - 80
+
+# inventory/group_vars/db.yml
+ufw_allowed_ports:
+  - 22
+```
+
+Aynı `common` role'ü iki grupta da çalışır, ama web sunucusunda 80 portunu açarken veritabanı sunucusunda açmaz.
+
+## ansible.cfg: proje bazlı yapılandırma
+
+`ansible.cfg`, Ansible'ın davranışını belirleyen ayar dosyasıdır. Bunu proje klasörüne koyarsak ayarlar projeyle birlikte Git'te durur ve repoyu klonlayan herkes aynı ayarlarla çalışır.
+
+Bu projedeki dosya:
+
+```ini
+[defaults]
+inventory = inventory/aws_ec2.yml
+interpreter_python = /usr/bin/python3
+private_key_file = ~/.ssh/ansible.pem
+forks=10
+
+[ssh_connection]
+pipelining=True
+ssh_common_args = -o StrictHostKeyChecking=accept-new
+```
+
+Yararı komut satırında görünür. Dosya olmadan her seferinde inventory'yi ve SSH anahtarını elle vermemiz gerekir:
+
+```bash
+ansible-playbook -i inventory/aws_ec2.yml --private-key ~/.ssh/ansible.pem playbook.yml
+```
+
+Dosya varsa yeterli olan:
+
+```bash
+ansible-playbook playbook.yml
+```
+
+`forks = 10: paralellik`
+
+Ansible bir task'ı tüm sunuculara aynı anda değil, gruplar halinde çalıştırır. forks bu grubun büyüklüğüdür. Varsayılan değer 5'tir. 20 sunucun varsa her task 4 tur sürer, forks = 10 ile 2 tur sürer. Sınırsız da artıramazsın: her fork, control node'da ayrı bir process ve ayrı bir SSH bağlantısı demektir. Bu yüzden değeri makinenin CPU'su ve belleğine göre ayarlanmalıdır.
+
+`StrictHostKeyChecking=accept-new: neden no değil?`
+
+SSH ile bir suncuya bağlanıldığında sunucunun host key'i ~/ssh/known_hosts dosyasına kaydedilir. Sonraki bağlantılarda karşıdakinin gerçekten aynı sunucu olup olmadığını bu anahtarlar kontrol eder.
+
+- Dinamik inventory'de her yeni EC2 sunucusu SSH için "tanınmayan" bir sunucudur, bu yüzden ask playbook'u kilitler. Kolay çözüm no gibi görünür, ama no kontrolü tamamen kapatır: accept-new ise yalnız ilk bağlantıya güvenir. Anahtar bir kez kaydedildikten sonra değişirse bağlantıyı keser.
+
+## Dinamik inventory
+
+Sunucu Ip'lerinin sürekli değiştiği bir durumda, her seferinde elle inventoryi güncellemek yerine dinamik inventory kullanmayı tercih edebiliriz. Sunucu listesini elle yazmak yerine bulut sağlayıcının kendisinden (ben AWS tercih ettim) çekeriz. Ansible her çalıştığında "şu an çalışan sunucular hangileri?" diye AWS'ye sorar, listeyi o anki duruma göre kurar. Bunu bir **inventory plugin** yapar, biz de plugin'e neyi nasıl çekeceğini söyleyen bir dosya yazarız:
+
+```yaml
+plugin: amazon.aws.aws_ec2
+regions:
+  - eu-north-1
+filters:
+  tag:Project: ansible_lab
+  instance-state-name: running
+hostnames:
+  - tag:Name
+compose:
+  ansible_host: public_ip_address
+groups:
+  web: "ec2_tags.Role == 'web'"
+  db: "ec2_tags.Role == 'db'"
+```
+
+- `filters`: Sadece `Project=ansible_lab` etiketli ve çalışan (`running`) instance'ları getirir. Hesaptaki diğer sunucular listeye girmez.
+- `hostnames` ve `compose`: Sunucuya `Name` etiketiyle isim verir, bağlanırken o anki public IP'yi kullanır. IP değişse bile dosyada bir şey düzeltmemiz gerekmez.
+- `groups`: Gruplar elle yazılmaz, instance'ın `Role` etiketinden üretilir. `Role=web` etiketli yeni bir sunucu açtığımızda otomatik olarak `web` grubuna girer ve playbook onu da kapsar.
+
+Böylece horizontal scaling senaryosuna döndük: yeni bir web sunucusu açıp doğru etiketi verdiğimizde inventory'ye dokunmadan aynı playbook'u çalıştırmak yeterli olur.
+
+Dinamik inventory'nin çalışması için control node'da AWS kimlik bilgileri ve `amazon.aws` collection'ı (`requirements.yml` ile) kurulu olmalıdır. Listenin Ansible'ın gözünden nasıl göründüğünü `ansible-inventory --graph` ile kontrol edebiliriz.
+
+# Playbook, play, task, module
+
+Playbook, sunucularda yapılacak işleri kod olarak tarif ettiğimiz YAML dosyasıdır. İçi katman katmandır:
+
+```yaml
+- name: Web sunucusunu hazırla # play
+  hosts: web
+  become: true
+  tasks:
+    - name: nginx kurulu olsun # task
+      ansible.builtin.apt: # module
+        name: nginx
+        state: present
+```
+
+- Play: "hangi sunucularda, hangi işler" eşleşmesi. hosts: web bu play'in yalnızca web grubunda çalışacağını söyler.
+- Task: tek bir adım. Her task tek bir modül çağırır.
+- Module: işi asıl yapan kod. Ansible modülü sunucuya gönderir ve çalıştırır.
+
+Modüllerin mantığı komut vermek değil, durum tarif etmektir. (nginx state: presenet = nginx kurulu olsun, zaten kuruluysa modul hiçbir şey yapmaz)
+
+become: true, Ansible'ın sunucuya normal kullanıcıyla bağlanıp görevleri sudo ile, yani root yetkisiyle çalıştırmasını sağlar. Paket kurmak ya da sistem dosyası düzenlemek için gerekir.
+
+Playbook bitince Ansible her sunucu için bir özet basar:
+
+```text
+PLAY RECAP *************************************************************
+ansible_db    : ok=16  changed=0  unreachable=0  failed=0  skipped=2
+ansible_web   : ok=17  changed=0  unreachable=0  failed=0  skipped=2
+```
+
+- ok: task çalıştı ve sunucu zaten istenen durumdaydı.
+- changed: Ansible sunucuda gerçekten bir şeyi değiştirdi.
+- skipped: when koşulu tutmadığı için atlanan task.
+- unreachable / failed: bağlantı ya da task hatası.
+
+# Değişkenler ve Akış Kontrolü
+
+Değişken, task sırasında kullandığımız ve task'ın içine sabit yazmak yerine dışarıdan verdiğimiz değerdir. Değişkenleri koda gömmememizin iki sebebi var:
+
+1. **Tek yerden yönetmek için.** Bir değer birden fazla task'ta geçiyorsa, değiştirmek gerektiğinde tek bir satırı değiştiririz.
+2. **Aynı kodu farklı sunucularda farklı değerlerle çalıştırmak için.** Mesela firewall'un izin verdiği portları gruplara göre ayrı ayrı tutabiliriz.
+
+```yaml
+- name: Portları aç
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+  loop: "{{ ufw_allowed_ports }}"
+```
+
+Değişkenleri birkaç farklı yerde tanımlayabiliriz. Aynı değişken birden fazla yerde tanımlıysa **daha özel olan kazanır**. Zayıftan güçlüye:
+
+1. `roles/<role>/defaults/main.yml`: Role'ün varsayılan değerleri. En zayıfı budur, her şey bunu ezebilir.
+2. `inventory/group_vars/all/vars.yml`: Tüm sunucularda ortak olan değişkenler.
+3. `inventory/group_vars/<grup>.yml`: Sadece o gruba ait değişkenler. Yukarıdaki örnekte olduğu gibi firewall'un izin verdiği portları grup bazlı yönetebiliriz.
+4. `roles/<role>/vars/main.yml`: Role'ün sabitleri. Inventory'deki değişkenler bunları ezemez.
+5. `-e` ile komut satırından verilen değer: En güçlüsü budur, her şeyi ezer.
+
+Bu liste kısaltılmış bir hali. Ansible'ın resmi sıralamasında 20'den fazla seviye var.
+
+## loop: aynı task'ı bir listeyle çalıştırmak
+
+Web sunucusunda 22 ve 80 portlarını açmak için iki ayrı task yazmak yerine tek bir task yazıp ona bir liste verebliriz. `loop`, task'ı listedeki her eleman için bir kez çalıştırır. O anki eleman `item` değişkenine gelir:
+
+```yaml
+- name: Configure UFW firewall
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+  loop: "{{ ufw_allowed_ports }}"
+  loop_control:
+    label: "{{ item }}/tcp"
+```
+
+`loop_control.label`, çıktıda her eleman için ne yazılacağını belirler. Bu örnekte çıktı `(item=22)` yerine `(item=22/tcp)` olur. Asıl faydası, eleman büyük bir sözlük olduğunda ortaya çıkar: label olmadan Ansible sözlüğün tamamını, varsa içindeki şifreler dahil ekrana basar. Label ile sadece işe yarayan kısmı, örneğin kullanıcı adını gösteririz.
+
+## register + when: bir task'ın sonucuna göre karar vermek
+
+Bazen bir task'ın çalışıp çalışmayacağı, önceki bir task'ın sonucuna bağlıdır. Örneğin Ubuntu, güncellemeden sonra yeniden başlatma gerekiyorsa `/var/run/reboot-required` dosyasını oluşturur. Sunucuyu sadece bu dosya varsa yeniden başlatmak istiyoruz:
+
+```yaml
+- name: Check reboot_required flag
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: common_reboot_flag
+
+- name: Reboot server if required
+  ansible.builtin.reboot:
+  when: common_reboot_flag.stat.exists
+```
+
+- `register`, task'ın sonucunu bir değişkene kaydeder. `stat` modülü dosyanın var olup olmadığını `stat.exists` alanına yazar.
+- `when`, koşul doğruysa task'ı çalıştırır, değilse atlar. PLAY RECAP'teki `skipped` sayısı bu atlanan task'lardan gelir.
+
+## Collection ve requirements.yml
+
+Ansible'ın kendisiyle sadece `ansible.builtin` modülleri gelir. `ufw`, `aws_ec2` ya da PostgreSQL modülleri ayrı paketlerdedir. Bu paketlere **collection** denir: modülleri, plugin'leri ve role'leri bir arada dağıtan bir paket. Modül adının ilk iki parçası hangi collection'dan geldiğini söyler: `community.general.ufw`, `community.general` collection'ındaki `ufw` modülüdür.
+
+Projenin hangi collection'lara ihtiyaç duyduğunu `requirements.yml` dosyasına yazarız:
+
+```yaml
+collections:
+  - name: amazon.aws
+    version: ">=12.0.0,<13.0.0"
+  - name: community.general
+    version: ">=14.0.0,<15.0.0"
+```
+
+Repoyu klonlayan herkes tek bir komutla aynı collection'ları kurar:
+
+```bash
+ansible-galaxy collection install -r requirements.yml
+```
+
+**Sürüm aralığı neden `>=12,<13`?** Collection'lar semantic versioning kullanır. İlk sayı (major) arttığında modüllerde geriye uyumsuz değişiklikler olabilir; ikinci ve üçüncü sayılar ise sadece yeni özellik ve hata düzeltmesi getirir. Bu aralık, "12.x içindeki güncellemeleri al ama 13'e kendiliğinden geçme" demektir. Böylece playbook bir gün habersizce bozulmaz, hata düzeltmeleri de gelmeye devam eder.
+
+# Template ve handler
+
+## Template: neden ihtiyaç duyarız?
+
+Gerçek bir sistemde config dosyaları çoğu zaman nereedeyse aynıdır. Ancak içerisinde farklılık gösteren değerler vardır. Nginx'in config dosyası on web sunucusunda da aynı iskelettedir; değişen sadece sunucu adı, IP'si ya da arkasındaki uygulama sunucularının listesidir. Bu durumda iki kötü seçeneğimiz var:
+
+1. **Her sunucu için ayrı dosya tutmak.** On sunucu, on dosya demek. Bir güvenlik header'ı eklemek istediğimizde on dosyayı tek tek değiştirmek zorunda kalırız.
+2. **Sunucuya bağlanıp dosyayı elle düzenlemek.** Zamanla her sunucunun config'i birbirinden farklılaşma durumu ortaya çıkabilir.
+
+Template üçüncü yoldur: dosyayı **bir kez**, değişen yerleri boş bırakarak yazarız. Ansible her sunucu için o boşlukları o sunucunun değişkenleriyle doldurur ve ortaya çıkan dosyayı sunucuya koyar. Bu sayede tek bir kaynak ile suncuları ayarlayabiliriz.
+
+### Production'da nerede kullanılır?
+
+- **Ortama göre değişen config:** Aynı uygulama dev, staging ve prod ortamlarında çalışır. Veritabanı adresi, log seviyesi, worker sayısı ortama göre değişir. Template aynı kalır, değerler `group_vars/prod.yml` ve `group_vars/staging.yml` dosyalarından gelir.
+- **Sunucunun kendisine göre değişen config:** Ansible her sunucudan _facts_ toplar (CPU sayısı, bellek, IP). Örneğin `worker_processes {{ ansible_facts['processor_vcpus'] }};` satırı nginx'i her sunucunun çekirdek sayısına göre ayarlar.
+- **Inventory'den üretilen listeler:** Load balancer'ın arkasındaki uygulama sunucuları, veritabanına bağlanmasına izin verilen IP'ler, Prometheus'un izleyeceği hedefler... Sunucu eklendiğinde ya da çıkarıldığında dosyayı kimse elle düzenlemez; playbook tekrar çalışır, liste kendiliğinden güncellenir.
+- **Sırları dosyaya yerleştirmek:** Şifreler Git'te plain text olarak durmaz. Ansible Vault'ta şifreli tutulur ve template yalnızca sunucuya yazılırken doldurulur.
+- **Uygulamanın kendi dosyaları:** Sadece nginx ya da PostgreSQL değil; systemd unit dosyaları, uygulamanın `.env` dosyası, cron tanımları da genellikle template ile üretilir.
+
+### Nasıl yazılır?
+
+Template, Jinja2 diliyle yazılmış ve `.j2` uzantısıyla `templates/` klasöründe duran bir dosyadır. İki temel yapı var:
+
+- `{{ değişken }}`: değişkenin değerini oraya yazar.
+- `{% for %} ... {% endfor %}`: bir liste üzerinde döner, her eleman için satır üretir.
+
+Lab'daki PostgreSQL erişim dosyası (`pg_hba.conf.j2`) ikisini de kullanıyor:
+
+```jinja
+# {{ ansible_managed }}
+# TYPE  DATABASE  USER      ADDRESS        METHOD
+local   all       postgres                 peer
+host    all       all       127.0.0.1/32   scram-sha-256
+
+{% for ip in postgresql_client_ips %}
+host    all       all       {{ ip }}/32    scram-sha-256
+{% endfor %}
+```
+
+Veritabanına bağlanacak web sunucularının IP'leri `postgresql_client_ips` listesinden gelir. Yeni bir web sunucusu eklendiğinde dosyaya dokunmayız, sadece listeye bir eleman ekleriz.
+
+İlk satırdaki `{{ ansible_managed }}`, dosyanın ansible tarafından yönetildiğini belirtmek için kullanılır. Bu dosyada manuel değişiklik yapıldığında diğer playbookda yapılan dğeişiklik silinir.
+
+Template'i sunucuya koyan task:
+
+```yaml
+- name: Render pg_hba.conf
+  ansible.builtin.template:
+    src: pg_hba.conf.j2
+    dest: "{{ postgresql_conf_dir }}/pg_hba.conf"
+    owner: postgres
+    group: postgres
+    mode: "0640"
+  notify:
+    - Reload PostgreSQL
+```
+
+`template` modülü de idempotent'tir: ürettiği içerik sunucudaki dosyayla aynıysa dosyaya dokunmaz ve `ok` döner. Sadece içerik farklıysa dosyayı yazar ve `changed` döner.
+
+## Handler ve notify: sadece değişiklik olursa çalış
+
+Config dosyası değiştiğinde servisin dosyayı yeniden okuması gerekir, yani reload ya da restart. Ama playbook her çalıştığında servisi restart etmek istemeyiz: dosya değişmediyse restart gereksizdir, üstelik bir veritabanı için kısa bir kesinti demektir.
+
+**Handler**, sadece çağrıldığında çalışan bir task'tır. **`notify`** ile çağrılır ve çağrı yalnızca task `changed` döndüğünde gerçekleşir:
+
+```yaml
+# roles/nginx/handlers/main.yml
+- name: Reload nginx
+  ansible.builtin.service:
+    name: nginx
+    state: reloaded
+```
+
+```yaml
+# roles/nginx/tasks/main.yml
+- name: Render nginx site configuration
+  ansible.builtin.template:
+    src: nginx-site.conf.j2
+    dest: /etc/nginx/sites-available/webstack
+  notify:
+    - Reload nginx
+```
+
+Config değişmediyse task `ok` döner, handler hiç çalışmaz.
+
+## Handler'lar ne zaman çalışır? flush_handlers
+
+Handler'lar notify edildikleri anda değil, **play'in sonunda** ve **sadece bir kez** çalışır. Lab'da nginx role'ündeki üç task (`default` sitesini silmek, config'i yazmak, siteyi etkinleştirmek) aynı `Reload nginx` handler'ını çağırıyor. Üçü de değişse bile nginx üç kez değil, en sonda bir kez reload edilir.
+
+![Aynı web sunucusunda üç task da changed dönerse üç bildirim tek bir Reload nginx işleminde birleşir. Üçü de ok dönerse handler çalışmaz.](images/nginx-handler.svg)
+
+Bazen beklemek yerine o taski o an çalıştırmak gerekeiblir. Örnek olarak, PostgreSQL role'ünde config değiştikten hemen sonra veritabanına bağlanıp çalıştığını test ediyoruz. `meta: flush_handlers`, o ana kadar bekleyen handler'ları hemen çalıştırır:
+
+```yaml
+- name: Flush handlers now
+  ansible.builtin.meta: flush_handlers
+
+- name: Ping postgresql as postgres
+  community.postgresql.postgresql_ping:
+    login_db: postgres
+  register: postgresql_ping_result
+  failed_when: not postgresql_ping_result.is_available
+```
+
+## command modülü ve changed_when
+
+`apt` ya da `template` gibi modüller sunucunun durumuna bakar ve değişiklik yapıp yapmadığını bilir. `command` modülü ise sadece bir komut çalıştırır. Komutun bir şeyi değiştirip değiştirmediğini bilemez, bu yüzden her seferinde `changed` döner. Sonuç olarak playbook sonundaki özette (PLAY RECAP) hiçbir şey değişmediği halde `changed=1` görürüz ve idempotency'nin verdiği "değişiklik yok" bilgisi kaybolur.
+
+Nginx config'ini test eden `nginx -t` komutu hiçbir şeyi değiştirmez, sadece okur. Ama bunu bir komutla çalıştırmak zorundayız, bu yüzden her çalıştırmada değişiklik olmuş gibi görünür. Bunu engellemek için Ansible'a `changed_when: false` deriz. Bu task artık hiçbir zaman `changed` olmaz: komut yine çalışır ama sonuç `ok` olarak raporlanır.
+
+```yaml
+- name: Validate nginx config
+  ansible.builtin.command: nginx -t
+  changed_when: false
+```
+
+Peki değişiklik görünmesin diye neden uğraşıyoruz? Amacımız değişikliği gizlemek değil, **olmayan bir değişikliği göstermemek**. `changed` sayısı güvenilir olmalı: ikinci çalıştırmada `changed=0` görüyorsak sunucunun istenen durumda olduğunu biliriz. Bu yüzden `changed_when: false` sadece gerçekten hiçbir şeyi değiştirmeyen komutlarda kullanılır.
+
+## validate: bozuk dosyayı hiç yazmamak
+
+Bazı config dosyaları ve ayarlarında hatalar büüyk problemler oluşturaiblir. Mesela SSH config'inde bir hata yaparsak ve SSH reload edilirse sunucuya bir daha bağlanamayabiliriz; Ansible da SSH ile bağlandığı için onu da kaybederiz. Bu noktada ise `validate` parametresi devreye giriyor. Dosyayı yerine koymadan önce geçici bir kopya üzerinde test eder. `%s` o geçici dosyanın yoludur. Test başarısız olursa dosya yazılmaz, task hata verir ve sunucudaki çalışan config'e dokunulmaz:
+
+```yaml
+- name: Deploy SSH hardening drop-in
+  ansible.builtin.template:
+    src: sshd-hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/00-hardening.conf
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify:
+    - Reload ssh
+```
+
+Aynı fikri sudoers dosyası için de kullandık (`validate: /usr/sbin/visudo -cf %s`). Bozuk bir sudoers dosyası sudo'yu tamamen kilitler.
+
+# Role'ler
+
+## Playbook büyüyünce
+
+Şimdiye kadar anlattığımız her şeyi (paket kurulumu, kullanıcı, firewall, SSH sıkılaştırma, nginx, PostgreSQL) tek bir playbook dosyasına yazabiliriz. Ama dosya birkaç yüz satıra çıkınca iki sorun başlar:
+
+1. **Okunmaz hale gelir.** Nginx'le ilgili bir şeyi değiştirmek için PostgreSQL task'larının arasında aramak gerekir.
+2. **Tekrar kullanılamaz.** Başka bir projede de nginx kurmak istersek ilgili task'ları, template'leri ve handler'ları tek tek ayıklayıp kopyalamamız gerekir.
+
+**Role**, bir işe ait her şeyi (task, handler, template, değişken) tek bir klasörde toplayan paketlemedir. "Nginx'i kur ve yapılandır" bir role'dür; başka bir playbook'a ya da projeye olduğu gibi taşınabilir.
+
+## Role klasör yapısı
+
+Lab'da üç role var: bütün sunuculara uygulanan `common`, web sunucusu için `nginx` ve veritabanı için `postgresql`:
+
+```text
+roles/
+├── common/
+│   ├── tasks/main.yml        # paketler, deploy kullanıcısı, firewall, SSH
+│   ├── handlers/main.yml     # Reload ssh
+│   └── templates/            # sshd-hardening.conf.j2
+├── nginx/
+│   ├── tasks/main.yml
+│   ├── handlers/main.yml     # Reload nginx
+│   ├── templates/            # nginx-site.conf.j2, index.html.j2
+│   └── defaults/main.yml     # güvenlik header'ları
+└── postgresql/
+    ├── tasks/main.yml
+    ├── handlers/main.yml     # Restart / Reload PostgreSQL
+    ├── templates/            # postgresql.conf.j2, pg_hba.conf.j2
+    ├── defaults/main.yml     # port, sürüm, izinli IP'ler
+    └── vars/main.yml         # paket listesi, config klasörü
+```
+
+Klasör adları sabittir ve Ansible bunları otomatik tanır:
+
+- `tasks/`: role'ün yaptığı işler. Ansible `main.yml` dosyasından başlar.
+- `handlers/`: role'ün task'larının `notify` ile çağırdığı handler'lar.
+- `templates/`: `template` modülü, `src: pg_hba.conf.j2` dediğimizde dosyayı yol vermeden burada arar.
+- `defaults/`: role'ün değişkenleri için varsayılan değerler.
+- `vars/`: role'ün iç değişkenleri.
+
+Bir role'ün bütün klasörlere sahip olması gerekmez. `common` role'ünde ne `defaults` ne `vars` var, çünkü değişkenlerini zaten `group_vars`'tan alıyor.
+
+## defaults ile vars farkı
+
+İkisi de role'ün değişkenlerini tutar, fark ezilebilirlikte. Değişken önceliği listesini hatırlarsak `defaults` en alttadır, `vars` ise inventory'nin üstündedir.
+
+**`defaults`, role'ü kullanan kişinin değiştirmesi beklenen değerlerdir.** PostgreSQL role'ü varsayılan olarak hiçbir dış IP'ye izin vermez:
+
+```yaml
+# roles/postgresql/defaults/main.yml
+postgresql_version: "16"
+postgresql_port: 5432
+postgresql_listen_addresses: "*"
+postgresql_client_ips: []
+```
+
+Bizim lab'ımızda web sunucusunun veritabanına bağlanması gerekiyor. Role'ün koduna dokunmadan, `group_vars/db.yml` içinde aynı değişkeni tanımlayarak bu varsayılanı ezeriz (değerin nereden geldiğini birazdan `hostvars` bölümünde anlatacağım).
+
+**`vars`, role'ün kendi iç işleyişi için gereken ve dışarıdan değiştirilmemesi gereken değerlerdir:**
+
+```yaml
+# roles/postgresql/vars/main.yml
+postgresql_packages:
+  - postgresql
+  - python3-psycopg2
+  - acl
+postgresql_conf_dir: "/etc/postgresql/{{ postgresql_version }}/main"
+```
+
+Config klasörünün yolu, PostgreSQL'in Ubuntu'daki paket yapısından gelir; kullanıcının seçeceği bir şey değildir. `group_vars` içinde yanlışlıkla aynı isimde bir değişken tanımlansa bile `vars` kazanır ve role bozulmaz.
+
+Kısaca: role'ü kullananın ayarlaması gereken bir şeyse `defaults`, role'ün çalışması için sabit olması gereken bir şeyse `vars`.
+
+## Role'leri çağıran playbook
+
+Bütün iş role'lere taşınınca playbook sadece "hangi sunucu grubuna hangi role" sorusunun cevabı olur:
+
+```yaml
+- name: Prepare all servers
+  hosts: all
+  become: true
+  roles:
+    - common
+
+- name: Configure web servers
+  hosts: web
+  become: true
+  roles:
+    - nginx
+
+- name: Configure database servers
+  hosts: db
+  become: true
+  roles:
+    - postgresql
+```
+
+Yirmi satırlık bu dosyayı okuyan biri sistemin büyük resmini hemen görür: bütün sunucular ortak bir hazırlıktan geçiyor, web sunucularına nginx, veritabanı sunucularına PostgreSQL kuruluyor. Detay merak edilirse ilgili role'ün klasörüne bakılır.
+
+## hostvars: bir sunucunun bilgisini başka bir sunucuda kullanmak
+
+PostgreSQL, sadece web sunucusundan gelen bağlantılara izin vermeli. Bunun için db sunucusunun config'inde web sunucusunun IP'si gerekiyor. Ama dinamik inventory kullandığımız için bu IP sabit değil, her yeni sunucuda değişiyor. IP'yi elle yazamayız.
+
+Ansible her sunucudan topladığı bilgileri (facts) ve o sunucunun değişkenlerini **`hostvars`** içinde tutar. `hostvars` bütün sunuculara açıktır, yani db sunucusu için çalışan bir task web sunucusunun bilgilerini okuyabilir:
+
+```yaml
+# inventory/group_vars/db.yml
+postgresql_client_ips:
+  - "{{ hostvars[groups['web'][0]]['ansible_facts']['default_ipv4']['address'] }}"
+```
+
+Parça parça okursak:
+
+- `groups['web']`: `web` grubundaki sunucuların listesi.
+- `groups['web'][0]`: bu listedeki ilk sunucu.
+- `hostvars[...]['ansible_facts']`: o sunucudan toplanan bilgiler.
+- `['default_ipv4']['address']`: sunucunun IP adresi.
+
+Bu değer, PostgreSQL role'ünün `defaults` içindeki boş `postgresql_client_ips` listesini ezer. `pg_hba.conf.j2` template'i ve firewall task'ı da bu listeyi kullanır. Web sunucusu yeniden kurulup IP'si değişse bile playbook'u tekrar çalıştırmak yeterlidir; db sunucusu yeni IP'yi kendiliğinden öğrenir.
+
+![Ansible, ilk web sunucusunun IP adresini hostvars üzerinden okur. DB için postgresql_client_ips listesine eklenen adres hem pg_hba.conf dosyasında hem de firewall kuralında kullanılır.](images/hostvars.svg)
+
+Bir şart var: web sunucusunun facts'leri, db play'i çalışmadan önce toplanmış olmalı. Lab'da ilk play `hosts: all` olduğu için Ansible bütün sunucuların facts'lerini en başta topluyor. Sadece db sunucusunu hedefleyen bir playbook çalıştırsaydık `hostvars` içinde web sunucusunun IP'si olmazdı.
+
+Bu örnekte sadece ilk web sunucusunu alıyoruz (`[0]`). Birden fazla web sunucusu olduğunda listedeki bütün sunucuların IP'leri alınmalı.
+
+# Hepsini çalıştırmak
+
+Repoyu klonlayan biri için gereken her şey iki komut:
+
+```bash
+ansible-galaxy collection install -r requirements.yml
+ansible-playbook playbook.yml
+```
+
+İlk komut gerekli collection'ları sabitlenmiş sürümleriyle kurar. İkincisi inventory'yi AWS'den çeker, iki sunucuyu da sıfırdan istenen duruma getirir. Aynı komutu tekrar çalıştırırsak bu sefer `changed=0` görürüz: sunucular zaten istenen durumdadır.
+
+# Kapanış
+
+Yazının başındaki soruya dönelim: sunucuyu elle kurduk, aylar sonra ikinci bir sunucu gerekti ve "ne yapmıştım?" diye düşünmeye başladık. Artık bu sorunun cevabı repoda duruyor:
+
+- **Hangi sunucular var?** Inventory söylüyor, üstelik AWS'den canlı olarak çekiliyor.
+- **Sunucular nasıl olmalı?** Playbook ve role'ler tarif ediyor.
+- **Sunucudan sunucuya ne değişiyor?** `group_vars` ve role `defaults` dosyaları.
+- **Config dosyalarının içinde ne var?** Template'ler; her sunucu için o sunucunun değerleriyle dolduruluyor.
+
+Yeni bir sunucu eklemek, inventory'ye bir satır eklemek (dinamik inventory'de doğru tag'le bir EC2 açmak) ve playbook'u çalıştırmak demek. Sunucu kapanırsa aynı komutla yenisi kurulur. Ve playbook'u kaç kere çalıştırırsak çalıştıralım sonuç aynıdır.
+
+## Sonraki adımlar
+
+Bu lab Ansible'ın temelini kapsıyor. Gerçek bir projede eksik kalan birkaç şey var:
+
+- **Ansible Vault:** Şu an lab'da gizli bir değer yok. Veritabanı şifresi gibi değerler eklendiğinde bunlar Git'e düz metin olarak konmamalı, Vault ile şifrelenmeli.
+- **Test (Molecule):** Role'lerin her değişiklikte gerçekten çalıştığını, bir container ya da sanal makine üzerinde otomatik test etmek.
+- **CI:** Her push'ta `ansible-lint` ve testlerin otomatik çalışması, bozuk bir playbook'un ana branch'e girmemesi.
+- **Altyapıyı da koda dökmek (Terraform):** Ansible sunucuları yapılandırıyor ama EC2 sunucularını hâlâ elle açıyoruz. Sunucuların kendisini Terraform ile oluşturup Ansible'a devretmek, bir sonraki blog yazımını konusu olacak.

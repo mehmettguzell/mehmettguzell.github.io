@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="224" viewBox="0 0 760 224" role="img">
+  <title>Web sunucusunun IP adresi db ayarlarına nasıl girer?</title>
+  <style>
+    text { font: 17px Arial, sans-serif; text-anchor: middle; fill: #334e60 }
+    .head { font-weight: bold; font-size: 20px; fill: #142f43 }
+    .code { font: bold 17px Consolas, monospace; fill: #09675f }
+    .tag { font-weight: bold; font-size: 15px; letter-spacing: 1px; fill: #466375 }
+  </style>
+  <defs>
+    <marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0L8 4 0 8Z" fill="#16746f"/>
+    </marker>
+  </defs>
+  <rect width="760" height="224" rx="14" fill="#f3f7f9"/>
+  <text x="120" y="35" class="tag">İLK WEB SUNUCUSU</text>
+  <text x="387" y="35" class="tag">DB DEĞİŞKENİ</text>
+  <text x="633" y="35" class="tag">DB KURALLARI</text>
+  <rect x="17" y="69" width="206" height="91" rx="10" fill="white" stroke="#bfd1d6"/>
+  <text x="120" y="103" class="">Örnek IP adresi</text>
+  <text x="120" y="135" class="code">10.0.1.8</text>
+  <path d="M223 115H258" stroke="#16746f" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+  <rect x="262" y="69" width="250" height="91" rx="10" fill="#dcf4ee" stroke="#bfd1d6"/>
+  <text x="387" y="104" class="code">postgresql_client_ips</text>
+  <text x="387" y="135" class="code">[10.0.1.8]</text>
+  <path d="M512 115H532V80H548" stroke="#16746f" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+  <path d="M512 115H532V150H548" stroke="#16746f" stroke-width="2" fill="none" marker-end="url(#tip)"/>
+  <rect x="552" y="53" width="190" height="54" rx="10" fill="white" stroke="#bfd1d6"/>
+  <text x="647" y="86" class="code">pg_hba.conf</text>
+  <rect x="552" y="123" width="190" height="54" rx="10" fill="white" stroke="#bfd1d6"/>
+  <text x="647" y="156" class="">Firewall kuralı</text>
+  <text x="380" y="205" class="">Ansible, web sunucusundan topladığı IP adresini hostvars üzerinden okur.</text>
+</svg>

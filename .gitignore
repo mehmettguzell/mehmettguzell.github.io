@@ -11,3 +11,6 @@ app/AGENTS.md
 
 # Editor settings
 app/.vscode/
+
+# Local blog drafts: the published copy lives in app/src/content/blog/
+blogs/
